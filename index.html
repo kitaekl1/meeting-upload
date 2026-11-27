@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>회의 녹음 업로드</title>
+  <style>
+    :root { --blue: #1a73e8; --line: #dadce0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f6f8fb; color: #222; font-family: 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; }
+    .wrap { max-width: 560px; margin: 40px auto; padding: 0 16px; }
+    .card { background: #fff; border: 1px solid #e0e0e0; border-radius: 12px; padding: 28px; }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    .sub { color: #666; font-size: 13px; margin: 0 0 20px; line-height: 1.5; }
+    .drop { border: 2px dashed #c6d4ec; border-radius: 10px; padding: 28px 16px; text-align: center; cursor: pointer;
+            color: #555; background: #fafcff; font-size: 14px; line-height: 1.6; }
+    .drop.over { border-color: var(--blue); background: #eef4fe; }
+    .drop u { color: var(--blue); }
+    .file { margin-top: 8px; font-size: 14px; font-weight: 600; color: #222; word-break: break-all; }
+    label { display: block; font-size: 13px; font-weight: 600; margin: 18px 0 6px; }
+    input[type=text], input[type=password], select { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px;
+                               background: #fff; font-family: inherit; color: #222; }
+    input[type=text]:focus, input[type=password]:focus, select:focus { outline: none; border-color: var(--blue); }
+    .hint { font-size: 12px; color: #888; margin-top: 6px; }
+    button { margin-top: 22px; width: 100%; padding: 12px; border: 0; border-radius: 8px; background: var(--blue);
+             color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; }
+    button:disabled { background: #a8c3f0; cursor: default; }
+    .bar { height: 8px; background: #e8eef7; border-radius: 4px; margin-top: 18px; overflow: hidden; display: none; }
+    .bar > div { height: 100%; width: 0; background: var(--blue); transition: width .2s; }
+    .status { margin-top: 10px; font-size: 13px; color: #444; min-height: 18px; line-height: 1.5; }
+    .status.ok { color: #188038; font-weight: 600; }
+    .status.err { color: #d93025; }
+    .gate-row { display: flex; gap: 8px; }
+    .gate-row input { flex: 1; }
+    .gate-row button { margin-top: 0; width: auto; padding: 0 18px; white-space: nowrap; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>회의 녹음 업로드</h1>
+      <p class="sub">녹음 파일을 올리면 전사본과 AI 회의록이 메일로 옵니다.<br>회의 길이에 따라 보통 5~20분 걸립니다.</p>
+
+      <div id="gate">
+        <label for="code">팀 접속 코드</label>
+        <div class="gate-row">
+          <input id="code" type="password" autocomplete="off" placeholder="팀에서 공유받은 코드">
+          <button id="codeBtn">확인</button>
+        </div>
+        <div class="status" id="gateStatus"></div>
+      </div>
+
+      <div id="form" class="hidden">
+      <div id="drop" class="drop">
+        여기에 녹음 파일을 끌어다 놓거나 <u>클릭해서 선택</u>하세요<br>
+        <span class="hint">m4a, mp3, wav, aac, ogg, flac · 최대 2GB</span>
+        <div id="fileName" class="file"></div>
+      </div>
+      <input id="fileInput" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.flac" hidden>
+
+      <label for="name">이름</label>
+      <select id="name"><option value="">불러오는 중...</option></select>
+      <div class="hint" id="emailHint"></div>
+
+      <label for="title">회의명</label>
+      <input id="title" type="text" maxlength="100" placeholder="예: Trimble 주간 회의 1127">
+
+      <button id="submit" disabled>업로드</button>
+      <div class="bar" id="bar"><div id="barFill"></div></div>
+      <div class="status" id="status"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ▼ Apps Script 웹 앱 주소 (배포 관리에서 복사한 /exec 주소, u/숫자/ 없이)
+    var API_URL = 'https://script.google.com/macros/s/AKfycbwqjJiKlJEmK8UHmrubnU3xwy_laPElwEIn3TraVqWAbAkd_rCLQUaQIIJpEr3GAVwU/exec';
+
+    var CHUNK = 4 * 1024 * 1024; // 4MB씩 전송 (Drive 업로드 규칙상 256KB의 배수)
+    var selected = null;
+    var busy = false;
+    var staffEmails = {}; // 이름 → 이메일 (확인 표시용)
+    var accessCode = '';
+    var CODE_KEY = 'meetingUploadCode';
+
+    function $(id) { return document.getElementById(id); }
+
+    function setStatus(text, cls) {
+      $('status').textContent = text;
+      $('status').className = 'status' + (cls ? ' ' + cls : '');
+    }
+
+    // Apps Script로 요청 보내기
+    // 별도 헤더 없이 보내야(text/plain) 브라우저 사전 확인 요청 없이 바로 전달되고,
+    // 다른 사이트로 가는 요청이라 Google 로그인 정보가 붙지 않음 → 여러 계정 문제 없음
+    function callServer(action, payload) {
+      return fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: action, payload: payload }) })
+        .then(function (r) {
+          if (!r.ok) throw new Error('서버 응답 오류 (' + r.status + ')');
+          return r.json();
+        })
+        .then(function (res) {
+          if (!res.ok) throw new Error(res.error || '알 수 없는 오류');
+          return res.data;
+        });
+    }
+
+    function readChunkBase64(blob) {
+      return new Promise(function (resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function () { resolve(String(reader.result).split(',')[1] || ''); };
+        reader.onerror = function () { reject(reader.error); };
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+    // 파일·이름·회의명이 모두 있어야 업로드 가능
+    function refreshButton() {
+      $('submit').disabled = busy || !selected || !$('name').value || !$('title').value.trim();
+    }
+
+    function showEmail() {
+      var email = staffEmails[$('name').value];
+      $('emailHint').textContent = email ? '회의록 받을 메일: ' + email : '';
+      refreshButton();
+    }
+
+    function pick(file) {
+      if (!file || busy) return;
+      selected = file;
+      $('fileName').textContent = file.name + ' (' + (file.size / 1048576).toFixed(1) + 'MB)';
+      if (!$('title').value) $('title').value = file.name.replace(/\.[^.]+$/, '');
+      $('bar').style.display = 'none';
+      setStatus('');
+      refreshButton();
+    }
+
+    // 브라우저에 접속 코드 기억 (저장이 막힌 환경이면 그냥 넘어감)
+    function saveCode(code) { try { localStorage.setItem(CODE_KEY, code); } catch (e) {} }
+    function loadCode() { try { return localStorage.getItem(CODE_KEY) || ''; } catch (e) { return ''; } }
+    function clearCode() { try { localStorage.removeItem(CODE_KEY); } catch (e) {} }
+
+    function fillStaff(data) {
+      var sel = $('name');
+      sel.innerHTML = '';
+      var first = document.createElement('option');
+      first.value = '';
+      first.textContent = '이름을 선택하세요';
+      sel.appendChild(first);
+      staffEmails = {};
+      (data.staff || []).forEach(function (s) {
+        var o = document.createElement('option');
+        o.value = s.value;
+        o.textContent = s.label;
+        sel.appendChild(o);
+        staffEmails[s.value] = s.email;
+      });
+      if (data.defaultValue) sel.value = data.defaultValue;
+      showEmail();
+    }
+
+    // 접속 코드 확인 → 맞으면 이름 목록을 받아 업로드 화면을 보여줌
+    function unlock(code, silent) {
+      code = String(code || '').trim();
+      if (!code) { $('gateStatus').textContent = '접속 코드를 입력해 주세요.'; $('gateStatus').className = 'status err'; return; }
+      $('codeBtn').disabled = true;
+      $('gateStatus').className = 'status';
+      $('gateStatus').textContent = '확인 중...';
+      callServer('staff', { code: code }).then(function (data) {
+        accessCode = code;
+        saveCode(code);
+        fillStaff(data);
+        $('gate').classList.add('hidden');
+        $('form').classList.remove('hidden');
+      }).catch(function (err) {
+        clearCode();
+        $('gateStatus').textContent = silent ? '' : (err && err.message ? err.message : String(err));
+        $('gateStatus').className = 'status err';
+        $('code').value = '';
+        $('code').focus();
+      }).then(function () { $('codeBtn').disabled = false; });
+    }
+
+    $('codeBtn').addEventListener('click', function () { unlock($('code').value, false); });
+    $('code').addEventListener('keydown', function (e) { if (e.key === 'Enter') unlock($('code').value, false); });
+    var remembered = loadCode();
+    if (remembered) unlock(remembered, true);
+
+    $('name').addEventListener('change', showEmail);
+    $('title').addEventListener('input', refreshButton);
+
+    $('drop').addEventListener('click', function () { if (!busy) $('fileInput').click(); });
+    $('fileInput').addEventListener('change', function (e) { pick(e.target.files[0]); e.target.value = ''; });
+    ['dragenter', 'dragover'].forEach(function (ev) {
+      $('drop').addEventListener(ev, function (e) { e.preventDefault(); $('drop').classList.add('over'); });
+    });
+    ['dragleave', 'drop'].forEach(function (ev) {
+      $('drop').addEventListener(ev, function (e) { e.preventDefault(); $('drop').classList.remove('over'); });
+    });
+    $('drop').addEventListener('drop', function (e) { pick(e.dataTransfer.files[0]); });
+
+    $('submit').addEventListener('click', async function () {
+      if (!selected || busy || !$('name').value || !$('title').value.trim()) return;
+      busy = true;
+      $('submit').disabled = true;
+      $('bar').style.display = 'block';
+      $('barFill').style.width = '0%';
+      window.onbeforeunload = function () { return '업로드 중입니다. 페이지를 나가면 업로드가 멈춥니다.'; };
+
+      try {
+        setStatus('업로드 준비 중...');
+        var file = selected;
+        var uploadId = await callServer('start', {
+          fileName: file.name,
+          size: file.size,
+          name: $('name').value,
+          title: $('title').value.trim(),
+          code: accessCode
+        });
+
+        var offset = 0;
+        while (offset < file.size) {
+          var data = await readChunkBase64(file.slice(offset, offset + CHUNK));
+          var result = null;
+          for (var attempt = 1; ; attempt++) {
+            try {
+              result = await callServer('chunk', { uploadId: uploadId, data: data, start: offset, total: file.size });
+              break;
+            } catch (err) {
+              if (attempt >= 3) throw err;          // 같은 조각을 3번까지 다시 보냄
+              setStatus('네트워크 문제로 다시 보내는 중... (' + attempt + '/2)');
+              await sleep(2000 * attempt);
+            }
+          }
+          if (result.done) { offset = file.size; break; }
+          if (result.next <= offset) throw new Error('업로드가 진행되지 않습니다. 다시 시도해 주세요.');
+          offset = result.next;
+          var pct = Math.round(offset / file.size * 100);
+          $('barFill').style.width = pct + '%';
+          setStatus('업로드 중... ' + pct + '%');
+        }
+
+        $('barFill').style.width = '100%';
+        setStatus('업로드 완료. 전사본과 회의록이 준비되면 ' + (staffEmails[$('name').value] || '선택한 분') + '(으)로 보내 드립니다.', 'ok');
+        selected = null;
+        $('fileName').textContent = '';
+        $('title').value = '';
+      } catch (err) {
+        setStatus('업로드 실패: ' + (err && err.message ? err.message : err), 'err');
+      } finally {
+        busy = false;
+        window.onbeforeunload = null;
+        refreshButton();
+      }
+    });
+  </script>
+</body>
+</html>
