@@ -21,6 +21,11 @@
     label { display: block; font-size: 13px; font-weight: 600; margin: 18px 0 6px; }
     input[type=text], input[type=password], select { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px;
                                background: #fff; font-family: inherit; color: #222; }
+    .drop.mini { padding: 14px 16px; font-size: 13px; }
+    .notes { list-style: none; padding: 0; margin: 8px 0 0; }
+    .notes li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; padding: 6px 10px;
+                background: #f6f8fb; border-radius: 6px; margin-top: 4px; word-break: break-all; }
+    .notes button { margin: 0; width: auto; padding: 2px 10px; background: transparent; color: #d93025; font-size: 13px; }
     input[type=text]:focus, input[type=password]:focus, select:focus { outline: none; border-color: var(--blue); }
     .hint { font-size: 12px; color: #888; margin-top: 6px; }
     button { margin-top: 22px; width: 100%; padding: 12px; border: 0; border-radius: 8px; background: var(--blue);
@@ -35,13 +40,19 @@
     .gate-row input { flex: 1; }
     .gate-row button { margin-top: 0; width: auto; padding: 0 18px; white-space: nowrap; }
     .hidden { display: none; }
+    .modes { display: flex; gap: 8px; }
+    .mode { flex: 1; display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 10px 12px; border: 1px solid var(--line);
+            border-radius: 8px; font-weight: 400; font-size: 14px; line-height: 1.4; cursor: pointer; }
+    .mode input { margin: 3px 0 0; accent-color: var(--blue); }
+    .mode small { color: #777; font-size: 12px; }
+    .mode.on { border-color: var(--blue); background: #eef4fe; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <div class="card">
       <h1>회의 녹음 업로드</h1>
-      <p class="sub">녹음 파일을 올리면 전사본과 AI 회의록이 메일로 옵니다.<br>회의 길이에 따라 보통 10~30분 걸립니다.</p>
+      <p class="sub">녹음 파일이나 회의 녹화 영상을 올리면 전사본과 AI 회의록이 메일로 옵니다.<br>급하지 않은 회의는 '여유'를 고르면 비용이 절반으로 줄어듭니다.</p>
 
       <div id="gate">
         <label for="code">팀 접속 코드</label>
@@ -54,11 +65,11 @@
 
       <div id="form" class="hidden">
       <div id="drop" class="drop">
-        여기에 녹음 파일을 끌어다 놓거나 <u>클릭해서 선택</u>하세요<br>
-        <span class="hint">m4a, mp3, wav, aac, ogg, flac · 최대 2GB</span>
+        여기에 녹음·녹화 파일을 끌어다 놓거나 <u>클릭해서 선택</u>하세요<br>
+        <span class="hint">녹음: m4a, mp3, wav, aac, ogg, flac · 영상: mp4, mov, webm · 최대 2GB</span>
         <div id="fileName" class="file"></div>
       </div>
-      <input id="fileInput" type="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.ogg,.flac" hidden>
+      <input id="fileInput" type="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.flac,.mp4,.mov,.webm" hidden>
 
       <label for="name">이름</label>
       <select id="name"><option value="">불러오는 중...</option></select>
@@ -66,6 +77,23 @@
 
       <label for="title">회의명</label>
       <input id="title" type="text" maxlength="100" placeholder="예: Trimble 주간 회의 1127">
+
+      <label>메모 파일 <span style="font-weight:400;color:#888">(선택)</span></label>
+      <div id="noteDrop" class="drop mini">
+        노트 사진이나 문서를 끌어다 놓거나 <u>클릭해서 추가</u>하세요<br>
+        <span class="hint">jpg, png, heic, pdf, docx, txt · 최대 5개, 1개당 20MB</span>
+      </div>
+      <input id="noteInput" type="file" multiple accept="image/*,.jpg,.jpeg,.png,.webp,.heic,.heif,.pdf,.docx,.txt" hidden>
+      <ul id="noteList" class="notes"></ul>
+      <div class="hint">참석자 명단, 회의 자료, 손으로 쓴 노트 등. 이름과 맥락을 잡는 데만 참고하고, 회의에서 나오지 않은 내용은 회의록에 넣지 않습니다.</div>
+
+      <label>처리 방식</label>
+      <div class="modes">
+        <label class="mode on"><input type="radio" name="mode" value="now" checked>
+          <span><b>급함</b> · 바로 처리<br><small>회의 길이에 따라 보통 10~30분</small></span></label>
+        <label class="mode"><input type="radio" name="mode" value="batch">
+          <span><b>여유</b> · 배치 처리<br><small>비용 절반 · 보통 몇 시간, 늦으면 다음 날</small></span></label>
+      </div>
 
       <button id="submit" disabled>업로드</button>
       <div class="bar" id="bar"><div id="barFill"></div></div>
@@ -191,6 +219,18 @@
     if (remembered) unlock(remembered, true);
 
     $('name').addEventListener('change', showEmail);
+
+    function selectedMode() {
+      var r = document.querySelector('input[name=mode]:checked');
+      return r ? r.value : 'now';
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('input[name=mode]'), function (r) {
+      r.addEventListener('change', function () {
+        Array.prototype.forEach.call(document.querySelectorAll('.mode'), function (el) {
+          el.classList.toggle('on', el.querySelector('input').checked);
+        });
+      });
+    });
     $('title').addEventListener('input', refreshButton);
 
     $('drop').addEventListener('click', function () { if (!busy) $('fileInput').click(); });
@@ -203,6 +243,84 @@
     });
     $('drop').addEventListener('drop', function (e) { pick(e.dataTransfer.files[0]); });
 
+    // 메모 파일 (선택): 녹음보다 먼저 올리고, 받은 파일 ID를 녹음 업로드 때 함께 보냄
+    var notes = [];
+    var NOTE_EXT = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'pdf', 'docx', 'txt'];
+    var NOTE_MAX = 5, NOTE_MAX_BYTES = 20 * 1024 * 1024;
+
+    function renderNotes() {
+      var ul = $('noteList');
+      ul.innerHTML = '';
+      notes.forEach(function (f, i) {
+        var li = document.createElement('li');
+        var span = document.createElement('span');
+        span.textContent = f.name + ' (' + (f.size / 1048576).toFixed(1) + 'MB)';
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = '삭제';
+        btn.addEventListener('click', function () { if (!busy) { notes.splice(i, 1); renderNotes(); } });
+        li.appendChild(span);
+        li.appendChild(btn);
+        ul.appendChild(li);
+      });
+    }
+
+    function addNotes(list) {
+      if (busy) return;
+      var msgs = [];
+      Array.prototype.forEach.call(list || [], function (f) {
+        var ext = (f.name.match(/\.([^.]+)$/) || [])[1];
+        ext = ext ? ext.toLowerCase() : '';
+        if (NOTE_EXT.indexOf(ext) === -1) { msgs.push(f.name + ': 지원하지 않는 형식'); return; }
+        if (f.size > NOTE_MAX_BYTES) { msgs.push(f.name + ': 20MB 초과'); return; }
+        if (notes.length >= NOTE_MAX) { msgs.push('메모 파일은 최대 ' + NOTE_MAX + '개까지'); return; }
+        notes.push(f);
+      });
+      renderNotes();
+      setStatus(msgs.length ? '메모 파일 일부를 추가하지 못했습니다 — ' + msgs.join(', ') : '', msgs.length ? 'err' : '');
+    }
+
+    $('noteDrop').addEventListener('click', function () { if (!busy) $('noteInput').click(); });
+    $('noteInput').addEventListener('change', function (e) { addNotes(e.target.files); e.target.value = ''; });
+    ['dragenter', 'dragover'].forEach(function (ev) {
+      $('noteDrop').addEventListener(ev, function (e) { e.preventDefault(); $('noteDrop').classList.add('over'); });
+    });
+    ['dragleave', 'drop'].forEach(function (ev) {
+      $('noteDrop').addEventListener(ev, function (e) { e.preventDefault(); $('noteDrop').classList.remove('over'); });
+    });
+    $('noteDrop').addEventListener('drop', function (e) { addNotes(e.dataTransfer.files); });
+
+    function startCall(p) { return callServer('start', p); }
+    function chunkCall(id, d, s, t) { return callServer('chunk', { uploadId: id, data: d, start: s, total: t }); }
+
+    // 파일 1개를 조각으로 나눠 올리고, 완료되면 Drive 파일 ID를 돌려줌
+    async function uploadOne(file, startPayload, label) {
+      var uploadId = await startCall(startPayload);
+      var offset = 0;
+      $('barFill').style.width = '0%';
+      while (offset < file.size) {
+        var data = await readChunkBase64(file.slice(offset, offset + CHUNK));
+        var result = null;
+        for (var attempt = 1; ; attempt++) {
+          try {
+            result = await chunkCall(uploadId, data, offset, file.size);
+            break;
+          } catch (err) {
+            if (attempt >= 3) throw err;          // 같은 조각을 3번까지 다시 보냄
+            setStatus('네트워크 문제로 다시 보내는 중... (' + attempt + '/2)');
+            await sleep(2000 * attempt);
+          }
+        }
+        if (result.done) { $('barFill').style.width = '100%'; return result.id || ''; }
+        if (result.next <= offset) throw new Error('업로드가 진행되지 않습니다. 다시 시도해 주세요.');
+        offset = result.next;
+        var pct = Math.round(offset / file.size * 100);
+        $('barFill').style.width = pct + '%';
+        setStatus(label + ' ' + pct + '%');
+      }
+      return '';
+    }
+
     $('submit').addEventListener('click', async function () {
       if (!selected || busy || !$('name').value || !$('title').value.trim()) return;
       busy = true;
@@ -214,39 +332,38 @@
       try {
         setStatus('업로드 준비 중...');
         var file = selected;
-        var uploadId = await callServer('start', {
-          fileName: file.name,
-          size: file.size,
-          name: $('name').value,
-          title: $('title').value.trim(),
-          code: accessCode
-        });
+        var name = $('name').value;
+        var title = $('title').value.trim();
 
-        var offset = 0;
-        while (offset < file.size) {
-          var data = await readChunkBase64(file.slice(offset, offset + CHUNK));
-          var result = null;
-          for (var attempt = 1; ; attempt++) {
-            try {
-              result = await callServer('chunk', { uploadId: uploadId, data: data, start: offset, total: file.size });
-              break;
-            } catch (err) {
-              if (attempt >= 3) throw err;          // 같은 조각을 3번까지 다시 보냄
-              setStatus('네트워크 문제로 다시 보내는 중... (' + attempt + '/2)');
-              await sleep(2000 * attempt);
-            }
-          }
-          if (result.done) { offset = file.size; break; }
-          if (result.next <= offset) throw new Error('업로드가 진행되지 않습니다. 다시 시도해 주세요.');
-          offset = result.next;
-          var pct = Math.round(offset / file.size * 100);
-          $('barFill').style.width = pct + '%';
-          setStatus('업로드 중... ' + pct + '%');
+        // 1) 메모 파일 먼저
+        var noteIds = [];
+        for (var i = 0; i < notes.length; i++) {
+          var label = '메모 파일 ' + (i + 1) + '/' + notes.length + ' 올리는 중...';
+          setStatus(label);
+          var id = await uploadOne(notes[i], {
+            kind: 'note', fileName: notes[i].name, size: notes[i].size, name: name, title: title, code: accessCode
+          }, label);
+          if (id) noteIds.push(id);
         }
 
-        $('barFill').style.width = '100%';
-        setStatus('업로드 완료. 전사본과 회의록이 준비되면 ' + (staffEmails[$('name').value] || '선택한 분') + '(으)로 보내 드립니다.', 'ok');
+        // 2) 녹음·녹화 파일
+        setStatus('녹음 업로드 중...');
+        await uploadOne(file, {
+          fileName: file.name,
+          size: file.size,
+          name: name,
+          title: title,
+          mode: selectedMode(),
+          notes: noteIds,
+          code: accessCode
+        }, '녹음 업로드 중...');
+
+        setStatus('업로드 완료 (' + (selectedMode() === 'batch' ? '여유 · 보통 몇 시간, 늦으면 다음 날' : '급함 · 보통 10~30분') +
+          (noteIds.length ? ', 메모 파일 ' + noteIds.length + '개' : '') + '). 전사본과 회의록이 준비되면 ' +
+          (staffEmails[name] || '선택한 분') + '(으)로 보내 드립니다.', 'ok');
         selected = null;
+        notes = [];
+        renderNotes();
         $('fileName').textContent = '';
         $('title').value = '';
       } catch (err) {
